@@ -1,72 +1,103 @@
 #!/bin/bash
-set -e
 
-# Enable recursive globbing for ** patterns (bash 4+)
-# Guard for bash 3.x compatibility (e.g., macOS default)
-shopt -s nullglob
-shopt -s globstar 2>/dev/null || true
+ARGS=()
+[[ $INPUT_FAIL_ON_WARN == "true" ]] && ARGS+=(--fail-on-warn)
 
-ARGS=""
-[[ $INPUT_FAIL_ON_WARN == "true" ]] && ARGS+=" --fail-on-warn"
-
-# Collect all files to validate
-FILES=()
+STATUS=0
 HAD_INPUT=0
 
-# Handle single file input (backward compatibility)
+# Legacy single-file input.
+# A value that is an existing path is used as one file, which keeps paths with
+# spaces working. Anything else is expanded exactly as an unquoted shell word
+# would be (whitespace splitting and globbing) and validated in one zed
+# invocation, with zed's exit status forwarded unchanged.
 if [[ -n "$INPUT_VALIDATIONFILE" ]]; then
     HAD_INPUT=1
-    FILES+=("$INPUT_VALIDATIONFILE")
+    if [[ -e "$INPUT_VALIDATIONFILE" ]]; then
+        LEGACY=("$INPUT_VALIDATIONFILE")
+    else
+        # shellcheck disable=SC2206
+        LEGACY=($INPUT_VALIDATIONFILE)
+    fi
+    if [[ ${#LEGACY[@]} -eq 0 ]]; then
+        echo "Error: 'validationfile' is empty."
+        exit 1
+    fi
+    /zed validate "${ARGS[@]}" -- "${LEGACY[@]}" || STATUS=$?
 fi
 
-# Handle multiple files input
+# Multiple files input: newline or comma separated entries, each a literal
+# path or a glob pattern (including recursive **).
 if [[ -n "$INPUT_VALIDATIONFILES" ]]; then
     HAD_INPUT=1
-    # Replace commas with newlines and process each entry
-    # Use printf instead of echo to avoid option interpretation
+    shopt -s nullglob
+    # ** needs bash 4+; ignore failure on older shells
+    shopt -s globstar 2>/dev/null || true
+
+    FILES=()
+    UNMATCHED=()
     while IFS= read -r entry; do
         # Trim leading/trailing whitespace without breaking spaces in paths
         entry="${entry#"${entry%%[![:space:]]*}"}"
         entry="${entry%"${entry##*[![:space:]]}"}"
         [[ -z "$entry" ]] && continue
-        
-        # Check if entry contains glob pattern characters
-        if [[ "$entry" == *"*"* || "$entry" == *"?"* || "$entry" == *"["* ]]; then
-            # Expand glob pattern safely without eval (globstar enabled for ** support)
-            # Use an array assignment for safe glob expansion
-            expanded=()
+
+        if [[ -e "$entry" ]]; then
+            FILES+=("$entry")
+        elif [[ "$entry" == *"*"* || "$entry" == *"?"* || "$entry" == *"["* ]]; then
+            # Split only on newlines so patterns containing spaces stay whole
+            matched=0
+            IFS=$'\n'
             # shellcheck disable=SC2206
             expanded=($entry)
+            unset IFS
             for file in "${expanded[@]}"; do
-                [[ -f "$file" ]] && FILES+=("$file")
+                if [[ -f "$file" ]]; then
+                    FILES+=("$file")
+                    matched=1
+                fi
             done
+            [[ $matched -eq 0 ]] && UNMATCHED+=("$entry")
         else
+            # Missing literal path: let zed report it
             FILES+=("$entry")
         fi
     done <<< "$(printf '%s\n' "$INPUT_VALIDATIONFILES" | tr ',' '\n')"
+
+    if [[ ${#UNMATCHED[@]} -gt 0 ]]; then
+        for pattern in "${UNMATCHED[@]}"; do
+            echo "Error: no files matched pattern '$pattern'"
+        done
+        exit 1
+    fi
+
+    if [[ ${#FILES[@]} -eq 0 ]]; then
+        echo "Error: 'validationfiles' did not contain any files."
+        exit 1
+    fi
+
+    # zed stops at the first failing file when given several, so run it once
+    # per file to report every failure.
+    FAILED=()
+    for file in "${FILES[@]}"; do
+        echo "Validating $file..."
+        rc=0
+        /zed validate "${ARGS[@]}" -- "$file" || rc=$?
+        if [[ $rc -ne 0 ]]; then
+            FAILED+=("$file")
+            [[ $STATUS -eq 0 ]] && STATUS=$rc
+        fi
+    done
+
+    if [[ ${#FAILED[@]} -gt 0 ]]; then
+        echo "Validation failed for ${#FAILED[@]} of ${#FILES[@]} files:"
+        printf '  %s\n' "${FAILED[@]}"
+    fi
 fi
 
-# Check if we have any files to validate
 if [[ $HAD_INPUT -eq 0 ]]; then
     echo "Error: No validation files provided. Set either 'validationfile' or 'validationfiles' input."
     exit 1
 fi
 
-if [[ ${#FILES[@]} -eq 0 ]]; then
-    echo "Error: No files matched the provided patterns."
-    exit 1
-fi
-
-# Validate each file
-FAILED=0
-for file in "${FILES[@]}"; do
-    echo "Validating $file..."
-    # ARGS is intentionally unquoted for word splitting (may be empty or --fail-on-warn)
-    # Use -- to prevent filenames starting with - from being interpreted as options
-    # shellcheck disable=SC2086
-    if ! /zed validate $ARGS -- "$file"; then
-        FAILED=1
-    fi
-done
-
-exit $FAILED
+exit $STATUS
