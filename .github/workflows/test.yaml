@@ -16,3 +16,48 @@ jobs:
       - uses: "./"
         with:
           validationfile: "test-schema.zaml"
+      - name: "legacy input, whitespace separated paths"
+        uses: "./"
+        with:
+          validationfile: "test/valid-a.zaml test/valid-b.zaml"
+      - name: "legacy input, glob"
+        uses: "./"
+        with:
+          validationfile: "test/valid-*.zaml"
+      - name: "legacy input, path with a space"
+        uses: "./"
+        with:
+          validationfile: "test/with space/schema.zaml"
+      - name: "validationfiles, newline separated with a glob"
+        uses: "./"
+        with:
+          validationfiles: |
+            test-schema.zaml
+            test/valid-*.zaml
+      - name: "validationfiles, glob with a space"
+        uses: "./"
+        with:
+          validationfiles: "test/with space/*.zaml"
+      - name: "validationfiles, unmatched pattern"
+        id: "unmatched"
+        continue-on-error: true
+        uses: "./"
+        with:
+          validationfiles: |
+            test/nomatch-*.zaml
+            test/valid-a.zaml
+      - name: "unmatched pattern must fail"
+        if: "steps.unmatched.outcome != 'failure'"
+        run: "exit 1"
+      - name: "validationfiles, failing file among several"
+        id: "failing"
+        continue-on-error: true
+        uses: "./"
+        with:
+          validationfiles: |
+            test/valid-a.zaml
+            test/invalid.zaml
+            test/valid-b.zaml
+      - name: "failing file must fail"
+        if: "steps.failing.outcome != 'failure'"
+        run: "exit 1"

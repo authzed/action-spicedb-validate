@@ -16,11 +16,13 @@ A compatible file can be produced by downloading from the [Authzed Playground].
 
 ## Usage
 
+### Single file validation
+
 Add the following to any workflow:
 
 ```yaml
 steps:
-- uses: "actions/checkout@v4"
+- uses: "actions/checkout@v6"
 - uses: "authzed/action-spicedb-validate@v1"
   with:
     validationfile: "myschema.zaml"
@@ -29,7 +31,61 @@ steps:
 > **Note:** The `actions/checkout` step is required before running this action.
 > Without it, your repository files won't be available and validation will fail with "no such file or directory".
 
-The `validationfile` path should be relative to the repository root.
+### Multiple files validation
+
+You can validate multiple files using the `validationfiles` input:
+
+```yaml
+steps:
+- uses: "actions/checkout@v6"
+- uses: "authzed/action-spicedb-validate@v1"
+  with:
+    validationfiles: |
+      schemas/schema1.zaml
+      schemas/schema2.zaml
+```
+
+Comma-separated values are also supported:
+
+```yaml
+steps:
+- uses: "actions/checkout@v6"
+- uses: "authzed/action-spicedb-validate@v1"
+  with:
+    validationfiles: "schemas/schema1.zaml, schemas/schema2.zaml"
+```
+
+You can also use glob patterns (including recursive `**` patterns):
+
+```yaml
+steps:
+- uses: "actions/checkout@v6"
+- uses: "authzed/action-spicedb-validate@v1"
+  with:
+    validationfiles: "schemas/**/*.zaml"
+```
+
+### Inputs
+
+| Input | Description | Required |
+|-------|-------------|----------|
+| `validationfile` | Path to a validation file. Also accepts whitespace-separated paths or a glob pattern, as in earlier releases | No* |
+| `validationfiles` | List of paths to validate (newline or comma separated, supports glob patterns including `**`) | No* |
+| `fail-on-warn` | Whether validation warnings should cause the validation to fail | No |
+
+\* At least one of `validationfile` or `validationfiles` must be provided.
+
+The `validationfile`/`validationfiles` paths should be relative to the repository root.
+
+#### `validationfile`
+
+If the value is an existing path it is used as a single file, so paths with spaces work. Otherwise it is split on whitespace and glob-expanded, and all resulting files are passed to a single `zed validate` call whose exit status is the action's. Because of this fallback, a path with spaces that does not exist is treated as several paths. `zed` stops at the first file that fails, so use `validationfiles` to see every failure.
+
+#### `validationfiles`
+
+Entries are separated by newlines or commas. An entry that is an existing path is used as is; otherwise, if it contains `*`, `?` or `[`, it is expanded as a glob pattern (spaces in patterns are preserved). An entry that is a glob pattern matching no files fails the action and names the pattern, even if other entries match. Filenames containing commas are not supported.
+
+Each file is validated with its own `zed validate` call, so every failing file is reported rather than only the first. The action then lists the failing files and exits with the status of the first failing `zed` call.
 
 See [test-schema.zaml] for an example of an input file.
 
